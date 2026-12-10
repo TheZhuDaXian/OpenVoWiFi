@@ -1,0 +1,38 @@
+name: Sign OpenVoWiFi
+on: workflow_dispatch
+permissions: {}
+
+jobs:
+  sign:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Download and align APK
+        run: |
+          base=https://github.com/GoodBoyboy666/OpenVoWiFi/releases/download/v2.3.0
+          apk=OpenVoWiFi-v2.3.0-unsigned.apk
+          curl -fsSLO "$base/$apk"
+          curl -fsSLO "$base/$apk.sha256"
+          sha256sum -c "$apk.sha256"
+          "$ANDROID_HOME/build-tools/37.0.0/zipalign" -P 16 4 "$apk" aligned.apk
+
+      - name: Sign APK and print certificate fingerprint
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          keystore=$(mktemp)
+          trap 'rm -f "$keystore"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$keystore"
+
+          signer="$ANDROID_HOME/build-tools/37.0.0/apksigner"
+          "$signer" sign --ks "$keystore" --ks-key-alias "$KEY_ALIAS" \
+            --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEY_PASSWORD \
+            --out OpenVoWiFi-v2.3.0-signed.apk aligned.apk
+          "$signer" verify --print-certs OpenVoWiFi-v2.3.0-signed.apk
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: OpenVoWiFi-signed
+          path: OpenVoWiFi-v2.3.0-signed.apk
