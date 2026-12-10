@@ -1,38 +1,43 @@
-name: Sign OpenVoWiFi
+name: Sign OpenVoWiFi with 9eSIM
 on: workflow_dispatch
 permissions: {}
 
 jobs:
   sign:
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
-      - name: Download and align APK
+      - name: Download and check the APK and community key
+        shell: bash
         run: |
-          base=https://github.com/GoodBoyboy666/OpenVoWiFi/releases/download/v2.3.0
-          apk=OpenVoWiFi-v2.3.0-unsigned.apk
-          curl -fsSLO "$base/$apk"
-          curl -fsSLO "$base/$apk.sha256"
-          sha256sum -c "$apk.sha256"
-          "$ANDROID_HOME/build-tools/37.0.0/zipalign" -P 16 4 "$apk" aligned.apk
+          curl -fsSL --retry 3 -o unsigned.apk \
+            https://github.com/GoodBoyboy666/OpenVoWiFi/releases/download/v2.3.0/OpenVoWiFi-v2.3.0-unsigned.apk
+          curl -fsSL --retry 3 -o community-key.p12 \
+            https://raw.githubusercontent.com/9esim/9eSIMCommunityKey/ddc15a8b8c873d42faa6dcda5db03f5dbc4124c4/9eSIMCommunityKey.jks
+          sha256sum --check <<'CHECKSUMS'
+          3a09afebae9964f7109f763209b32c57d5db12083d535db6f9d91914e804b645  unsigned.apk
+          44745c415cd0abb1ca98987f04a9e123f41001d0681b5f57db1c8f0ff86bc1e5  community-key.p12
+          CHECKSUMS
 
-      - name: Sign APK and print certificate fingerprint
-        env:
-          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+      - name: Sign and verify APK
+        shell: bash
         run: |
-          keystore=$(mktemp)
-          trap 'rm -f "$keystore"' EXIT
-          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$keystore"
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          build_tools="$ANDROID_HOME/build-tools/37.0.0"
+          signed_apk=OpenVoWiFi-v2.3.0-9eSIM-signed.apk
 
-          signer="$ANDROID_HOME/build-tools/37.0.0/apksigner"
-          "$signer" sign --ks "$keystore" --ks-key-alias "$KEY_ALIAS" \
-            --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEY_PASSWORD \
-            --out OpenVoWiFi-v2.3.0-signed.apk aligned.apk
-          "$signer" verify --print-certs OpenVoWiFi-v2.3.0-signed.apk
+          "$build_tools/zipalign" -P 16 4 unsigned.apk aligned.apk
+          "$build_tools/apksigner" sign \
+            --ks community-key.p12 --ks-type PKCS12 --ks-key-alias key0 \
+            --ks-pass pass:147258369 --key-pass pass:147258369 \
+            --out "$signed_apk" aligned.apk
 
-      - uses: actions/upload-artifact@v7
+          "$build_tools/apksigner" verify --print-certs "$signed_apk" | tee verification.txt
+          grep -E 'certificate SHA-1 digest: d1c0f48b370e74d4ea4770ed4c3cd70a3198d31f$' verification.txt
+
+      - name: Upload signed APK
+        uses: actions/upload-artifact@v7
         with:
-          name: OpenVoWiFi-signed
-          path: OpenVoWiFi-v2.3.0-signed.apk
+          name: OpenVoWiFi-9eSIM-signed
+          path: OpenVoWiFi-v2.3.0-9eSIM-signed.apk
+          if-no-files-found: error
